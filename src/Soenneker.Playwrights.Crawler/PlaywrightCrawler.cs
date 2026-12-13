@@ -339,7 +339,8 @@ public sealed class PlaywrightCrawler : IPlaywrightCrawler
 
         try
         {
-            _logger.LogDebug("Navigating to {Url} at depth {Depth}", target.Uri.AbsoluteUri, target.Depth);
+            if (_logger.IsEnabled(LogLevel.Debug))
+                _logger.LogDebug("Navigating to {Url} at depth {Depth}", target.Uri.AbsoluteUri, target.Depth);
 
             IResponse? navigationResponse = await _policyUtil.NavigateWithPolicy(page, target.Uri, options, domainState,
                 globalSemaphore, ipSemaphore, cancellationToken).NoSync();

@@ -144,10 +144,11 @@ internal sealed class PlaywrightCrawlerStorage : IPlaywrightCrawlerStorage
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogDebug(ex,
-                        "Unable to read response body for {Url}; falling back to direct download (status: {StatusCode}, ok: {Ok}, resourceType: {ResourceType}, method: {Method}, contentType: {ContentType})",
-                        response.Url, response.Status, response.Ok, response.Request.ResourceType,
-                        response.Request.Method, contentType);
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                        _logger.LogDebug(ex,
+                            "Unable to read response body for {Url}; falling back to direct download (status: {StatusCode}, ok: {Ok}, resourceType: {ResourceType}, method: {Method}, contentType: {ContentType})",
+                            response.Url, response.Status, response.Ok, response.Request.ResourceType,
+                            response.Request.Method, contentType);
 
                     resourceAvailable = await SaveByDirectDownload(rootUri, resourceUri, normalizedUrl, relativePath,
                         isHtmlDocument, contentType, options, result, savedUrls, resultLock, context.APIRequest,
@@ -251,9 +252,10 @@ internal sealed class PlaywrightCrawlerStorage : IPlaywrightCrawlerStorage
             if (sizeDelta > 0 && options.MaxStorageBytes.HasValue &&
                 result.BytesWritten + sizeDelta > options.MaxStorageBytes.Value)
             {
-                _logger.LogDebug(
-                    "Skipping cross-origin URL rewrite for {Url} because the rewritten HTML would exceed the storage limit.",
-                    documentUri.AbsoluteUri);
+                if (_logger.IsEnabled(LogLevel.Debug))
+                    _logger.LogDebug(
+                        "Skipping cross-origin URL rewrite for {Url} because the rewritten HTML would exceed the storage limit.",
+                        documentUri.AbsoluteUri);
                 return;
             }
 

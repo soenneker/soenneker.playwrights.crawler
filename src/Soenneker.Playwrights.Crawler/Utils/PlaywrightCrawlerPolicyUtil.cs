@@ -38,8 +38,9 @@ internal sealed class PlaywrightCrawlerPolicyUtil : IPlaywrightCrawlerPolicyUtil
 
             if (attempt > 0)
             {
-                _logger.LogDebug("Retrying navigation to {Url} on attempt {Attempt} of {TotalAttempts}", targetUri.AbsoluteUri, attempt + 1,
-                    policy.MaxRetries + 1);
+                if (_logger.IsEnabled(LogLevel.Debug))
+                    _logger.LogDebug("Retrying navigation to {Url} on attempt {Attempt} of {TotalAttempts}", targetUri.AbsoluteUri, attempt + 1,
+                        policy.MaxRetries + 1);
             }
 
             await EnsureDomainRequestAllowed(domainState, policy, options.ThrottleMode, cancellationToken).NoSync();
@@ -70,17 +71,19 @@ internal sealed class PlaywrightCrawlerPolicyUtil : IPlaywrightCrawlerPolicyUtil
                     stopwatch.Stop();
 
                     long responseDurationMs = GetResponseDurationMs(response, stopwatch.ElapsedMilliseconds);
-                    _logger.LogDebug("Navigation to {Url} completed in {NavigationElapsedMs}ms; document response took {ResponseDurationMs}ms",
-                        targetUri.AbsoluteUri, stopwatch.ElapsedMilliseconds, responseDurationMs);
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                        _logger.LogDebug("Navigation to {Url} completed in {NavigationElapsedMs}ms; document response took {ResponseDurationMs}ms",
+                            targetUri.AbsoluteUri, stopwatch.ElapsedMilliseconds, responseDurationMs);
 
                     await RecordNavigationOutcome(domainState, policy, options.ThrottleMode, response?.Status, responseDurationMs,
                         response?.Ok ?? false, cancellationToken).NoSync();
 
                     if (response is not null && IsRetryableStatusCode(response.Status) && attempt < policy.MaxRetries)
                     {
-                        _logger.LogDebug(
-                            "Navigation to {Url} returned retryable status {StatusCode} after {ElapsedMs}ms; backing off before retry {NextAttempt} of {TotalAttempts}",
-                            targetUri.AbsoluteUri, response.Status, stopwatch.ElapsedMilliseconds, attempt + 2, policy.MaxRetries + 1);
+                        if (_logger.IsEnabled(LogLevel.Debug))
+                            _logger.LogDebug(
+                                "Navigation to {Url} returned retryable status {StatusCode} after {ElapsedMs}ms; backing off before retry {NextAttempt} of {TotalAttempts}",
+                                targetUri.AbsoluteUri, response.Status, stopwatch.ElapsedMilliseconds, attempt + 2, policy.MaxRetries + 1);
 
                         await DelayRetry(targetUri, attempt, policy, cancellationToken).NoSync();
                         continue;
@@ -94,9 +97,10 @@ internal sealed class PlaywrightCrawlerPolicyUtil : IPlaywrightCrawlerPolicyUtil
                     await RecordNavigationOutcome(domainState, policy, options.ThrottleMode, null, stopwatch.ElapsedMilliseconds, success: false,
                         cancellationToken).NoSync();
 
-                    _logger.LogDebug(ex,
-                        "Navigation to {Url} failed transiently after {ElapsedMs}ms; backing off before retry {NextAttempt} of {TotalAttempts}",
-                        targetUri.AbsoluteUri, stopwatch.ElapsedMilliseconds, attempt + 2, policy.MaxRetries + 1);
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                        _logger.LogDebug(ex,
+                            "Navigation to {Url} failed transiently after {ElapsedMs}ms; backing off before retry {NextAttempt} of {TotalAttempts}",
+                            targetUri.AbsoluteUri, stopwatch.ElapsedMilliseconds, attempt + 2, policy.MaxRetries + 1);
 
                     await DelayRetry(targetUri, attempt, policy, cancellationToken).NoSync();
                 }
@@ -158,10 +162,11 @@ internal sealed class PlaywrightCrawlerPolicyUtil : IPlaywrightCrawlerPolicyUtil
             {
                 ThrowIfThrottleWaitExceedsMaximum(domainState, policy, effectiveWait);
 
-                _logger.LogDebug(
-                    "Throttling domain {DomainKey} for {DelayMs}ms (mode: {Mode}, cooldownMs: {CooldownMs}, requestDelayMs: {RequestDelayMs}, pageDelayMs: {PageDelayMs})",
-                    domainState.DomainKey, (int)effectiveWait.TotalMilliseconds, domainState.Mode, (int)cooldownWait.TotalMilliseconds,
-                    (int)wait.TotalMilliseconds, (int)pageWait.TotalMilliseconds);
+                if (_logger.IsEnabled(LogLevel.Debug))
+                    _logger.LogDebug(
+                        "Throttling domain {DomainKey} for {DelayMs}ms (mode: {Mode}, cooldownMs: {CooldownMs}, requestDelayMs: {RequestDelayMs}, pageDelayMs: {PageDelayMs})",
+                        domainState.DomainKey, (int)effectiveWait.TotalMilliseconds, domainState.Mode, (int)cooldownWait.TotalMilliseconds,
+                        (int)wait.TotalMilliseconds, (int)pageWait.TotalMilliseconds);
 
                 await Task.Delay(effectiveWait, cancellationToken).NoSync();
                 continue;
@@ -222,8 +227,9 @@ internal sealed class PlaywrightCrawlerPolicyUtil : IPlaywrightCrawlerPolicyUtil
                         return;
                     }
 
-                    _logger.LogDebug("Waiting for domain concurrency on {DomainKey} (mode: {Mode}, active: {ActiveCount}, allowed: {AllowedConcurrency})",
-                        domainState.DomainKey, domainState.Mode, domainState.ActiveCount, allowedConcurrency);
+                    if (_logger.IsEnabled(LogLevel.Debug))
+                        _logger.LogDebug("Waiting for domain concurrency on {DomainKey} (mode: {Mode}, active: {ActiveCount}, allowed: {AllowedConcurrency})",
+                            domainState.DomainKey, domainState.Mode, domainState.ActiveCount, allowedConcurrency);
                 }
 
                 spinCount++;
@@ -561,7 +567,8 @@ internal sealed class PlaywrightCrawlerPolicyUtil : IPlaywrightCrawlerPolicyUtil
         int jitterMs = RandomUtil.Next(jitterMaxMs + 1);
         int delayMs = baseDelayMs + jitterMs;
 
-        _logger.LogDebug("Delaying retry for {Url} by {DelayMs}ms (attempt index {AttemptIndex})", targetUri.AbsoluteUri, delayMs, attempt);
+        if (_logger.IsEnabled(LogLevel.Debug))
+            _logger.LogDebug("Delaying retry for {Url} by {DelayMs}ms (attempt index {AttemptIndex})", targetUri.AbsoluteUri, delayMs, attempt);
 
         await Task.Delay(delayMs, cancellationToken).NoSync();
     }
