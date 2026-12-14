@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -96,61 +97,47 @@ internal sealed class PlaywrightCrawlerUrlUtil : IPlaywrightCrawlerUrlUtil
 
     public string BuildRelativePath(Uri rootUri, Uri resourceUri, bool isHtmlDocument, string? contentType)
     {
-        string path = Uri.UnescapeDataString(resourceUri.AbsolutePath);
-
-        string[] segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries)
-                                .Select(SanitizePathSegment)
-                                .Where(static segment => !string.IsNullOrWhiteSpace(segment))
-                                .ToArray();
-
-        var parts = new List<string>();
-
-        if (!UrisShareHost(rootUri, resourceUri))
+        string absolutePath = resourceUri.AbsolutePath;
+        ReadOnlySpan<char> path = Uri.UnescapeDataString(absolutePath);
+        var result = new PooledStringBuilder(stackalloc char[256]);
+        try
         {
-            parts.Add(ExternalDirectory);
-            parts.Add(SanitizePathSegment(resourceUri.Host));
-        }
-
-        if (isHtmlDocument)
-        {
-            if (segments.Length == 0 || resourceUri.AbsolutePath.EndsWith('/'))
+            if (!UrisShareHost(rootUri, resourceUri))
             {
-                parts.AddRange(segments);
-                parts.Add("index.html");
-                return Path.Combine([.. parts]);
+                result.Append(ExternalDirectory);
+                AppendPathSegment(ref result, resourceUri.Host);
             }
 
-            string fileName = segments[^1];
-            string extension = Path.GetExtension(fileName);
-
-            if (string.IsNullOrWhiteSpace(extension))
+            int lastSegment = -1;
+            foreach (Range range in path.Split('/'))
             {
-                parts.AddRange(segments);
-                parts.Add("index.html");
-                return Path.Combine([.. parts]);
+                ReadOnlySpan<char> segment = path[range];
+                if (segment.IsEmpty)
+                    continue;
+
+                lastSegment = result.Length == 0 ? 0 : result.Length + 1;
+                AppendPathSegment(ref result, segment);
             }
 
-            parts.AddRange(segments);
-            return Path.Combine([.. parts]);
-        }
+            if (lastSegment < 0 || absolutePath.EndsWith('/'))
+            {
+                AppendPathSegment(ref result, "index");
+                result.Append(isHtmlDocument ? ".html" : ResolveAssetExtension(contentType));
+            }
+            else if (Path.GetExtension(result.AsSpan()[lastSegment..]).IsWhiteSpace())
+            {
+                if (isHtmlDocument)
+                    AppendPathSegment(ref result, "index.html");
+                else
+                    result.Append(ResolveAssetExtension(contentType));
+            }
 
-        if (segments.Length == 0 || resourceUri.AbsolutePath.EndsWith('/'))
+            return result.ToString();
+        }
+        finally
         {
-            parts.AddRange(segments);
-            parts.Add($"index{ResolveAssetExtension(contentType)}");
-            return Path.Combine([.. parts]);
+            result.Dispose();
         }
-
-        string assetName = segments[^1];
-        string assetExtension = Path.GetExtension(assetName);
-
-        if (string.IsNullOrWhiteSpace(assetExtension))
-            assetName = $"{assetName}{ResolveAssetExtension(contentType)}";
-
-        segments[^1] = assetName;
-        parts.AddRange(segments);
-
-        return Path.Combine([.. parts]);
     }
 
     public bool ShouldQueuePage(Uri rootUri, Uri candidate, PlaywrightCrawlOptions options)
@@ -443,23 +430,28 @@ internal sealed class PlaywrightCrawlerUrlUtil : IPlaywrightCrawlerUrlUtil
         return $"{uri.Scheme}://{uri.Host}:{uri.Port}";
     }
 
-    private static string SanitizePathSegment(string value)
+    private static readonly SearchValues<char> _invalidFileChars = SearchValues.Create(Path.GetInvalidFileNameChars());
+
+    private static void AppendPathSegment(ref PooledStringBuilder result, ReadOnlySpan<char> value)
     {
-        if (value.IsNullOrWhiteSpace())
-            return "_";
+        if (result.Length != 0)
+            result.Append(Path.DirectorySeparatorChar);
 
-        if (value is "." or "..")
-            return "_";
-
-        char[] invalid = Path.GetInvalidFileNameChars();
-        using var builder = new PooledStringBuilder(value.Length);
-
-        foreach (char c in value)
+        if (value.IsWhiteSpace() || value is "." or "..")
         {
-            builder.Append(invalid.Contains(c) ? '_' : c);
+            result.Append('_');
+            return;
         }
 
-        return builder.Length == 0 ? "_" : builder.ToString();
+        int index;
+        while ((index = value.IndexOfAny(_invalidFileChars)) >= 0)
+        {
+            result.Append(value[..index]);
+            result.Append('_');
+            value = value[(index + 1)..];
+        }
+
+        result.Append(value);
     }
 
     private static string ResolveAssetExtension(string? contentType)
@@ -467,10 +459,14 @@ internal sealed class PlaywrightCrawlerUrlUtil : IPlaywrightCrawlerUrlUtil
         if (contentType.IsNullOrWhiteSpace())
             return ".bin";
 
-        string normalized = contentType.Split(';', 2, StringSplitOptions.TrimEntries)[0]
-                                       .Trim()
-                                       .ToLowerInvariant();
+        int separator = contentType.IndexOf(';');
+        ReadOnlySpan<char> mediaType = (separator < 0 ? contentType.AsSpan() : contentType.AsSpan(0, separator)).Trim();
+        Span<char> lower = stackalloc char[32];
+        int length = mediaType.ToLowerInvariant(lower);
+        if (length < 0)
+            return ".bin";
 
+        ReadOnlySpan<char> normalized = lower[..length];
         return normalized switch
         {
             "text/css" => ".css",
