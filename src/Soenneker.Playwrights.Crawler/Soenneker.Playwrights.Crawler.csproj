@@ -45,7 +45,7 @@
 
     <ItemGroup>
         <PackageReference Include="Soenneker.Html.Formatter" Version="11.0.312" />
-        <PackageReference Include="Soenneker.Playwrights.Installation" Version="11.0.310" />
+        <PackageReference Include="Soenneker.Playwrights.Installation" Version="11.0.313" />
         <PackageReference Include="Soenneker.Playwrights.Extensions.Stealth" Version="11.0.240" />
     </ItemGroup>
     <ItemGroup>
