@@ -251,7 +251,7 @@ public sealed class PlaywrightCrawler : IPlaywrightCrawler
                 if (!visitedPages.TryAdd(normalizedTarget, 0))
                 {
                     CrawlerDomainState duplicateDomainState = domainStates.GetOrAdd(_urlUtil.GetDomainKey(target.Uri),
-                        key => new CrawlerDomainState(key, policy.PerDomainMaxConcurrency));
+                        static (key, limit) => new CrawlerDomainState(key, limit), policy.PerDomainMaxConcurrency);
 
                     await _policyUtil.RecordDuplicatePage(duplicateDomainState, policy, cancellationToken).NoSync();
                     continue;
@@ -309,33 +309,26 @@ public sealed class PlaywrightCrawler : IPlaywrightCrawler
         PlaywrightCrawlPolicy policy = options.Policy ?? new PlaywrightCrawlPolicy();
         string domainKey = _urlUtil.GetDomainKey(target.Uri);
         CrawlerDomainState domainState = domainStates.GetOrAdd(domainKey,
-            key => new CrawlerDomainState(key, policy.PerDomainMaxConcurrency));
+            static (key, limit) => new CrawlerDomainState(key, limit), policy.PerDomainMaxConcurrency);
 
         string ipKey = await _urlUtil.ResolveIpKey(target.Uri, cancellationToken).NoSync();
 
         AsyncSemaphore ipSemaphore = ipSemaphores.GetOrAdd(ipKey,
-            _ => new AsyncSemaphore(policy.PerIpMaxConcurrency));
+            static (_, limit) => new AsyncSemaphore(limit), policy.PerIpMaxConcurrency);
 
         IPage page = await context.NewPageAsync().NoSync();
 
         page.SetDefaultNavigationTimeout(options.NavigationTimeoutMs);
         page.SetDefaultTimeout(policy.RequestTimeoutMs);
 
-        var responses = new List<IResponse>(128);
-        var responsesGate = new object();
-
-        void ResponseHandler(object? _, IResponse response)
+        PageResponseBuffer? responses = null;
+        EventHandler<IResponse>? responseHandler = null;
+        if (options.SaveToDisk && options.Mode == PlaywrightCrawlMode.Full)
         {
-            if (response is null)
-                return;
-
-            lock (responsesGate)
-            {
-                responses.Add(response);
-            }
+            responses = new PageResponseBuffer();
+            responseHandler = responses.Add;
+            page.Response += responseHandler;
         }
-
-        page.Response += ResponseHandler;
 
         try
         {
@@ -401,12 +394,7 @@ public sealed class PlaywrightCrawler : IPlaywrightCrawler
 
             if (options.SaveToDisk && options.Mode == PlaywrightCrawlMode.Full)
             {
-                List<IResponse> responseSnapshot;
-
-                lock (responsesGate)
-                {
-                    responseSnapshot = [.. responses];
-                }
+                IReadOnlyList<IResponse> responseSnapshot = responses?.Take() ?? Array.Empty<IResponse>();
 
                 IReadOnlyList<string> discoveredResourceUrls = await _urlUtil.GetPageResourceUrls(page).NoSync();
 
@@ -426,11 +414,14 @@ public sealed class PlaywrightCrawler : IPlaywrightCrawler
                 if (options.RewriteCrossOriginAssetUrls &&
                     (externalResources.Count > 0 || discoveredExternalResources.Count > 0))
                 {
-                    var resourcesToRewrite = new Dictionary<string, string>(externalResources, StringComparer.OrdinalIgnoreCase);
-
-                    foreach ((string url, string relativePath) in discoveredExternalResources)
+                    IReadOnlyDictionary<string, string> resourcesToRewrite = externalResources.Count == 0 ? discoveredExternalResources : externalResources;
+                    if (externalResources.Count != 0 && discoveredExternalResources.Count != 0)
                     {
-                        resourcesToRewrite.TryAdd(url, relativePath);
+                        var merged = new Dictionary<string, string>(externalResources, StringComparer.OrdinalIgnoreCase);
+                        foreach ((string url, string relativePath) in discoveredExternalResources)
+                            merged.TryAdd(url, relativePath);
+
+                        resourcesToRewrite = merged;
                     }
 
                     await _storage.RewriteExternalResourceUrlsInSavedDocument(rootUri, finalUri, html,
@@ -492,7 +483,8 @@ public sealed class PlaywrightCrawler : IPlaywrightCrawler
         }
         finally
         {
-            page.Response -= ResponseHandler;
+            if (responseHandler != null)
+                page.Response -= responseHandler;
 
             await page.CloseAsync().NoSync();
         }

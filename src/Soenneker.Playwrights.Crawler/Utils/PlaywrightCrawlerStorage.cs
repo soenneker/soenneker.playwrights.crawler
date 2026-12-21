@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -94,7 +95,7 @@ internal sealed class PlaywrightCrawlerStorage : IPlaywrightCrawlerStorage
         PlaywrightCrawlResult result, ConcurrentDictionary<string, byte> savedUrls, AsyncLock resultLock,
         Stopwatch stopwatch, CancellationToken cancellationToken)
     {
-        var externalResources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string>? externalResources = null;
 
         foreach (IResponse response in responses)
         {
@@ -155,7 +156,7 @@ internal sealed class PlaywrightCrawlerStorage : IPlaywrightCrawlerStorage
                         response.Request.Headers, cancellationToken).NoSync();
 
                     if (resourceAvailable && !isHtmlDocument && !_urlUtil.UrisShareHost(rootUri, resourceUri))
-                        externalResources[normalizedUrl] = relativePath;
+                        (externalResources ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))[normalizedUrl] = relativePath;
 
                     continue;
                 }
@@ -170,10 +171,10 @@ internal sealed class PlaywrightCrawlerStorage : IPlaywrightCrawlerStorage
             }
 
             if (resourceAvailable && !isHtmlDocument && !_urlUtil.UrisShareHost(rootUri, resourceUri))
-                externalResources[normalizedUrl] = relativePath;
+                (externalResources ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))[normalizedUrl] = relativePath;
         }
 
-        return externalResources;
+        return externalResources is null ? ReadOnlyDictionary<string, string>.Empty : externalResources;
     }
 
     public async ValueTask<IReadOnlyDictionary<string, string>> SaveDiscoveredResourceUrls(IBrowserContext context,
@@ -181,7 +182,7 @@ internal sealed class PlaywrightCrawlerStorage : IPlaywrightCrawlerStorage
         PlaywrightCrawlResult result, ConcurrentDictionary<string, byte> savedUrls, AsyncLock resultLock,
         Stopwatch stopwatch, CancellationToken cancellationToken)
     {
-        var externalResources = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, string>? externalResources = null;
         var discoveredUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyDictionary<string, string> requestHeaders =
             new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -220,10 +221,10 @@ internal sealed class PlaywrightCrawlerStorage : IPlaywrightCrawlerStorage
                 requestHeaders, cancellationToken).NoSync();
 
             if (resourceAvailable && !_urlUtil.UrisShareHost(rootUri, resourceUri))
-                externalResources[normalizedUrl] = relativePath;
+                (externalResources ??= new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase))[normalizedUrl] = relativePath;
         }
 
-        return externalResources;
+        return externalResources is null ? ReadOnlyDictionary<string, string>.Empty : externalResources;
     }
 
     public async ValueTask RewriteExternalResourceUrlsInSavedDocument(Uri rootUri, Uri documentUri, string html,
@@ -605,6 +606,9 @@ internal sealed class PlaywrightCrawlerStorage : IPlaywrightCrawlerStorage
             !ShouldRewriteSameOriginAbsoluteUrls(resourceUri, isHtmlDocument, contentType))
             return bytes;
 
+        if (bytes.AsSpan().IndexOf("//"u8) < 0)
+            return bytes;
+
         string text = Encoding.UTF8.GetString(bytes);
         string rewritten = RewriteSameOriginAbsoluteUrls(rootUri, text);
 
@@ -613,22 +617,22 @@ internal sealed class PlaywrightCrawlerStorage : IPlaywrightCrawlerStorage
 
     private static string RewriteSameOriginAbsoluteUrls(Uri rootUri, string html)
     {
-        if (html.IsNullOrWhiteSpace())
+        if (!html.Contains("//", StringComparison.Ordinal))
             return html;
 
         string authorityPattern = BuildSameOriginAuthorityPattern(rootUri);
         string pattern =
             $@"(?:(?:{Regex.Escape(rootUri.Scheme)}:)?//){authorityPattern}(?:(?<marker>[/?#])|(?=$|[""'<>\s)\]}}]))";
 
-        return Regex.Replace(html, pattern, match =>
+        return Regex.Replace(html, pattern, static match =>
         {
-            string marker = match.Groups["marker"].Value;
+            ReadOnlySpan<char> marker = match.Groups["marker"].ValueSpan;
 
             return marker switch
             {
-                "" => "/",
-                "/" => "/",
-                _ => "/" + marker
+                "?" => "/?",
+                "#" => "/#",
+                _ => "/"
             };
         }, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
