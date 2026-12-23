@@ -1,3 +1,4 @@
+using Soenneker.Utils.Directory.Abstract;
 using Soenneker.Utils.File.Abstract;
 using System;
 using System.Collections.Concurrent;
@@ -352,8 +353,8 @@ public sealed class PlaywrightCrawlerTests : HostedUnitTest
         }
         finally
         {
-            if (Directory.Exists(saveDirectory))
-                Directory.Delete(saveDirectory, true);
+            if (await Resolve<IDirectoryUtil>(true).Exists(saveDirectory))
+                await Resolve<IDirectoryUtil>(true).Delete(saveDirectory);
         }
     }
 
